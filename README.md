@@ -1,0 +1,1 @@
+Creates a multimodal audiovisual content, enabling the transition from abstract narrative to perceptual media using a parallel multi-agent execution architecture.
