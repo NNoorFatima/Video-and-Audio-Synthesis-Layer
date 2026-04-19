@@ -1,9 +1,13 @@
 """
 state.py — Shared state schema for Phase 2: The Studio Floor
 All LangGraph nodes read from and write to StudioState.
+
+List fields use Annotated[List, operator.add] so parallel Send() branches
+append rather than overwrite when they write to the same field.
 """
 
-from typing import TypedDict, Optional, List, Dict, Any
+import operator
+from typing import Annotated, TypedDict, Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 
 
@@ -86,25 +90,25 @@ class StudioState(TypedDict):
     # ── Inputs (from Phase 1) ──
     scene_manifest: Optional[Dict[str, Any]]
     character_db: Optional[Dict[str, Any]]
-    phase1_outputs_dir: str           # absolute path to Phase 1 outputs folder
+    phase1_outputs_dir: str
 
     # ── Scene parsing ──
     task_graph: Optional[Dict[str, Any]]
-    task_log: List[Dict[str, Any]]
 
-    # ── Audio pipeline ──
-    audio_tracks: List[Dict[str, Any]]
+    # ── Parallel-safe accumulation (operator.add = list concatenation) ──
+    task_log:                Annotated[List[Dict[str, Any]], operator.add]
+    audio_tracks:            Annotated[List[Dict[str, Any]], operator.add]
+    frame_sequences:         Annotated[List[Dict[str, Any]], operator.add]
+    face_swapped_sequences:  Annotated[List[Dict[str, Any]], operator.add]
+    lip_synced_scenes:       Annotated[List[Dict[str, Any]], operator.add]
+    output_mp4_paths:        Annotated[List[str],            operator.add]
+    completed_scenes:        Annotated[List[int],            operator.add]
 
-    # ── Video pipeline ──
-    frame_sequences: List[Dict[str, Any]]
-    face_swapped_sequences: List[Dict[str, Any]]
-
-    # ── Fusion output ──
-    lip_synced_scenes: List[Dict[str, Any]]
-    output_mp4_paths: List[str]
+    # ── Per-execution context (injected by Send(), not globally merged) ──
+    current_scene_task:     Optional[Dict[str, Any]]
+    current_frame_sequence: Optional[Dict[str, Any]]
 
     # ── Control ──
-    status: str
-    error: Optional[str]
-    completed_scenes: List[int]
+    status:            str
+    error:             Optional[str]
     current_scene_idx: int

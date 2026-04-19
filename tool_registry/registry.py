@@ -162,37 +162,7 @@ def _voice_cloning_synthesizer(input_dict: Dict[str, Any]) -> Dict[str, Any]:
     filename = f"scene_{scene_id:02d}_line_{line_idx:02d}_{safe}.wav"
     wav_path = os.path.join(output_dir, filename)
 
-    # ── Attempt 1: gTTS (online, good quality) ────────────────────────────────
-    try:
-        from gtts import gTTS
-        from moviepy.editor import AudioFileClip
-
-        mp3_path = wav_path.replace(".wav", ".mp3")
-        gTTS(text=dialogue, lang="en", slow=False).save(mp3_path)
-
-        clip = AudioFileClip(mp3_path)
-        clip.write_audiofile(
-            wav_path, fps=22050, nbytes=2,
-            codec="pcm_s16le", logger=None
-        )
-        duration = clip.duration
-        clip.close()
-        os.remove(mp3_path)
-
-        return {
-            "status": "success",
-            "wav_path": wav_path,
-            "duration_seconds": duration,
-            "engine": "gtts",
-            "character": character_name,
-            "scene_id": scene_id,
-            "line_idx": line_idx,
-        }
-
-    except Exception as e_gtts:
-        pass  # fall through to pyttsx3
-
-    # ── Attempt 2: pyttsx3 (offline fallback) ────────────────────────────────
+    # ── Attempt 1: pyttsx3 — fully offline, 100 % free, no API key ──────────────
     try:
         import pyttsx3
         from moviepy.editor import AudioFileClip
@@ -217,9 +187,42 @@ def _voice_cloning_synthesizer(input_dict: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     except Exception as e_pyttsx3:
+        pass  # fall through to gTTS
+
+    # ── Attempt 2: gTTS — free online TTS, no API key needed ─────────────────
+    try:
+        from gtts import gTTS
+        from moviepy.editor import AudioFileClip
+
+        mp3_path = wav_path.replace(".wav", ".mp3")
+        gTTS(text=dialogue, lang="en", slow=False).save(mp3_path)
+
+        clip = AudioFileClip(mp3_path)
+        clip.write_audiofile(wav_path, fps=22050, nbytes=2,
+                             codec="pcm_s16le", logger=None)
+        duration = clip.duration
+        clip.close()
+        os.remove(mp3_path)
+
+        return {
+            "status": "success",
+            "wav_path": wav_path,
+            "duration_seconds": duration,
+            "engine": "gtts",
+            "character": character_name,
+            "scene_id": scene_id,
+            "line_idx": line_idx,
+        }
+
+    except Exception as e_gtts:
         return {
             "status": "error",
-            "error": f"gTTS and pyttsx3 both failed. Check internet/dependencies.",
+            "error": (
+                "Both TTS engines failed.\n"
+                f"  pyttsx3: {e_pyttsx3}\n"
+                f"  gTTS:    {e_gtts}\n"
+                "Run: pip install pyttsx3 gtts moviepy"
+            ),
             "wav_path": None,
         }
 

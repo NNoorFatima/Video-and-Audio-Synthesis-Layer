@@ -4,3 +4,4 @@
 /.pytest_cache
 /tool_registry/__pycache__
 /tests/__pycache__
+/agents/__pycache__
