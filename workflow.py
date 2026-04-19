@@ -143,14 +143,21 @@ def build_workflow():
 
 # ── Pipeline runner ───────────────────────────────────────────────────────────
 
-def run_pipeline(phase1_outputs_dir: str) -> Dict[str, Any]:
+def run_pipeline(
+    phase1_outputs_dir: str,
+    scene_manifest: Dict[str, Any] = None,
+    character_db:   Dict[str, Any] = None,
+) -> Dict[str, Any]:
     """
     Execute the full Phase 2 pipeline.
 
     Args:
-        phase1_outputs_dir: Absolute path to the Phase 1 outputs folder
-                            (must contain scene_manifest.json, character_db.json,
-                             and images/).
+        phase1_outputs_dir: Absolute path to Phase 1 outputs folder
+                            (scene_manifest.json, character_db.json, images/).
+        scene_manifest:     Optional pre-loaded manifest dict. When supplied,
+                            scene_parser_node skips file I/O. Useful for
+                            running a subset of scenes (--scenes N in main.py).
+        character_db:       Optional pre-loaded character_db dict.
 
     Returns:
         Final LangGraph state dict.
@@ -165,19 +172,22 @@ def run_pipeline(phase1_outputs_dir: str) -> Dict[str, Any]:
         "scene_manifest":       None,
         "character_db":         None,
         "phase1_outputs_dir":   phase1_outputs_dir,
-        "task_graph":           None,
-        "task_log":             [],
-        "audio_tracks":         [],
-        "frame_sequences":      [],
+        "task_graph":             None,
+        "task_log":               [],
+        "audio_tracks":           [],
+        "frame_sequences":        [],
         "face_swapped_sequences": [],
-        "lip_synced_scenes":    [],
-        "output_mp4_paths":     [],
-        "completed_scenes":     [],
-        "current_scene_task":   None,
+        "lip_synced_scenes":      [],
+        "output_mp4_paths":       [],
+        "completed_scenes":       [],
+        "current_scene_task":     None,
         "current_frame_sequence": None,
-        "status":               "initializing",
-        "error":                None,
-        "current_scene_idx":    0,
+        "status":                 "initializing",
+        "error":                  None,
+        "current_scene_idx":      0,
+        # Pre-loaded data (scene_parser uses these directly when not None)
+        "scene_manifest":         scene_manifest,
+        "character_db":           character_db,
     }
 
     final_state = app.invoke(initial_state)

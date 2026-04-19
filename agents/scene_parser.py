@@ -14,33 +14,39 @@ def scene_parser_node(state: Dict[str, Any]) -> Dict[str, Any]:
     """
     Entry node. Loads scene_manifest.json + character_db.json from Phase 1,
     calls get_task_graph via MCP, commits the graph for resumability.
+    If scene_manifest / character_db are already populated in state
+    (e.g. pre-loaded by main.py --scenes), those values are used directly
+    and no files are read — this keeps image paths pointing at the original
+    phase1_outputs_dir even when the manifest is truncated.
     """
     print("\n[SceneParser] Loading Phase 1 outputs...")
 
-    phase1_dir = state.get("phase1_outputs_dir", "")
+    phase1_dir    = state.get("phase1_outputs_dir", "")
+    scene_manifest = state.get("scene_manifest")
+    character_db   = state.get("character_db")
 
-    # ── Load Phase 1 JSON files ───────────────────────────────────────────────
-    manifest_path = os.path.join(phase1_dir, "scene_manifest.json")
-    chardb_path   = os.path.join(phase1_dir, "character_db.json")
+    # ── Load from disk only when not already supplied ─────────────────────────
+    if scene_manifest is None:
+        manifest_path = os.path.join(phase1_dir, "scene_manifest.json")
+        if not os.path.exists(manifest_path):
+            return {
+                "status": "error",
+                "error":  f"scene_manifest.json not found at: {manifest_path}",
+                "task_log": [{"step": "scene_parser", "status": "error", "reason": "manifest missing"}],
+            }
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            scene_manifest = json.load(f)
 
-    if not os.path.exists(manifest_path):
-        return {
-            "status": "error",
-            "error":  f"scene_manifest.json not found at: {manifest_path}",
-            "task_log": [{"step": "scene_parser", "status": "error", "reason": "manifest missing"}],
-        }
-
-    if not os.path.exists(chardb_path):
-        return {
-            "status": "error",
-            "error":  f"character_db.json not found at: {chardb_path}",
-            "task_log": [{"step": "scene_parser", "status": "error", "reason": "chardb missing"}],
-        }
-
-    with open(manifest_path, "r", encoding="utf-8") as f:
-        scene_manifest = json.load(f)
-    with open(chardb_path, "r", encoding="utf-8") as f:
-        character_db = json.load(f)
+    if character_db is None:
+        chardb_path = os.path.join(phase1_dir, "character_db.json")
+        if not os.path.exists(chardb_path):
+            return {
+                "status": "error",
+                "error":  f"character_db.json not found at: {chardb_path}",
+                "task_log": [{"step": "scene_parser", "status": "error", "reason": "chardb missing"}],
+            }
+        with open(chardb_path, "r", encoding="utf-8") as f:
+            character_db = json.load(f)
 
     print(f"  Loaded {len(scene_manifest['scenes'])} scenes, "
           f"{len(character_db['characters'])} characters.")

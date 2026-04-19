@@ -165,7 +165,7 @@ def _voice_cloning_synthesizer(input_dict: Dict[str, Any]) -> Dict[str, Any]:
     # ── Attempt 1: pyttsx3 — fully offline, 100 % free, no API key ──────────────
     try:
         import pyttsx3
-        from moviepy.editor import AudioFileClip
+        from moviepy import AudioFileClip
 
         engine = pyttsx3.init()
         engine.setProperty("rate", 150)
@@ -192,14 +192,13 @@ def _voice_cloning_synthesizer(input_dict: Dict[str, Any]) -> Dict[str, Any]:
     # ── Attempt 2: gTTS — free online TTS, no API key needed ─────────────────
     try:
         from gtts import gTTS
-        from moviepy.editor import AudioFileClip
+        from moviepy import AudioFileClip
 
         mp3_path = wav_path.replace(".wav", ".mp3")
         gTTS(text=dialogue, lang="en", slow=False).save(mp3_path)
 
         clip = AudioFileClip(mp3_path)
-        clip.write_audiofile(wav_path, fps=22050, nbytes=2,
-                             codec="pcm_s16le", logger=None)
+        clip.write_audiofile(wav_path, logger=None)
         duration = clip.duration
         clip.close()
         os.remove(mp3_path)
@@ -229,13 +228,35 @@ def _voice_cloning_synthesizer(input_dict: Dict[str, Any]) -> Dict[str, Any]:
 
 # ── Tool 5: query_stock_footage ───────────────────────────────────────────────
 
+def _wrap_text(text: str, max_chars: int = 72) -> List[str]:
+    """Wrap a string into lines of at most max_chars characters."""
+    words, lines, current = text.split(), [], ""
+    for word in words:
+        if len(current) + len(word) + 1 <= max_chars:
+            current = (current + " " + word).strip()
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines or [""]
+
+
 def _query_stock_footage(input_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
     Generate animated scene frames using PIL.
-    Creates a background matching the scene's mood, overlays character images.
+
+    Sub-phase 3 enhancements:
+      • Dialogue-aware subtitle bar — shows who's speaking + their line,
+        divided into equal sections (one per dialogue line).
+      • Active-speaker highlight — the speaking character's portrait is
+        rendered 20 % larger and brighter than the others.
+      • Vignette overlay — darkened edges for a cinematic look.
 
     Input:  { scene_id, location, action_description, characters,
-              character_images: {name: abs_path}, duration_seconds, fps, output_dir }
+              character_images: {name: abs_path}, dialogue_lines: [...],
+              duration_seconds, fps, output_dir }
     Output: { status, frame_dir, frame_paths, frame_count, fps }
     """
     scene_id           = int(input_dict.get("scene_id", 1))
@@ -243,6 +264,7 @@ def _query_stock_footage(input_dict: Dict[str, Any]) -> Dict[str, Any]:
     action_description = input_dict.get("action_description", "")
     characters         = input_dict.get("characters", [])
     character_images   = input_dict.get("character_images", {})
+    dialogue_lines     = input_dict.get("dialogue_lines", [])
     duration_seconds   = float(input_dict.get("duration_seconds", 3.0))
     fps                = int(input_dict.get("fps", 12))
     output_dir         = input_dict.get(
@@ -252,85 +274,129 @@ def _query_stock_footage(input_dict: Dict[str, Any]) -> Dict[str, Any]:
     os.makedirs(output_dir, exist_ok=True)
 
     try:
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
 
         W, H = 1280, 720
         bg   = _scene_color(location)
-        font_large  = _load_font(28)
-        font_medium = _load_font(20)
-        font_small  = _load_font(16)
 
-        # Load character PNG files once
+        font_large  = _load_font(30)
+        font_medium = _load_font(22)
+        font_small  = _load_font(17)
+
+        # ── Load + cache character images ────────────────────────────────────
         loaded: Dict[str, Any] = {}
         for name, path in character_images.items():
             if path and os.path.exists(path):
                 try:
-                    img = Image.open(path).convert("RGBA").resize((240, 240), Image.LANCZOS)
-                    loaded[name] = img
+                    img = Image.open(path).convert("RGBA")
+                    loaded[name] = img          # kept at original size; resized per frame
                 except Exception:
                     pass
 
         total_frames = max(int(fps * duration_seconds), 1)
+
+        # Pre-compute which dialogue line is "active" for each frame
+        n_lines = len(dialogue_lines)
+        frames_per_line = total_frames // n_lines if n_lines > 0 else total_frames
+
         frame_paths: List[str] = []
 
         for i in range(total_frames):
-            # ── Background ──────────────────────────────────────────────────
+            # Which dialogue line is currently "on screen"
+            active_idx  = min(i // frames_per_line, n_lines - 1) if n_lines else -1
+            active_line = dialogue_lines[active_idx] if active_idx >= 0 else {}
+            speaker     = active_line.get("speaker", "")
+
+            # ── Background ────────────────────────────────────────────────────
             frame = Image.new("RGBA", (W, H), (*bg, 255))
             draw  = ImageDraw.Draw(frame)
 
-            # Gradient darkening toward bottom
-            for y in range(H // 2, H):
-                t = (y - H // 2) / (H // 2)
-                r = int(bg[0] * (1 - t * 0.55))
-                g = int(bg[1] * (1 - t * 0.55))
-                b = int(bg[2] * (1 - t * 0.55))
+            # Gradient: top bright → bottom dark
+            for y in range(H):
+                t = y / H
+                r = int(bg[0] * (1.0 - t * 0.6))
+                g = int(bg[1] * (1.0 - t * 0.6))
+                b = int(bg[2] * (1.0 - t * 0.6))
                 draw.line([(0, y), (W, y)], fill=(r, g, b, 255))
 
-            # ── Header bar ──────────────────────────────────────────────────
-            header = Image.new("RGBA", (W, 65), (0, 0, 0, 180))
-            frame.paste(header, (0, 0), header)
-            draw.text(
-                (20, 18),
-                f"SCENE {scene_id}  ·  {location[:70]}",
-                fill=(255, 255, 220),
-                font=font_large,
-            )
+            # Vignette (dark elliptical edges)
+            vig = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            vd  = ImageDraw.Draw(vig)
+            for step in range(60):
+                alpha = int(step * 2.5)
+                margin = step * 5
+                vd.rectangle([margin, margin, W - margin, H - margin],
+                              outline=(0, 0, 0, alpha), width=4)
+            frame = Image.alpha_composite(frame, vig)
+            draw  = ImageDraw.Draw(frame)
 
-            # ── Action description at bottom ─────────────────────────────────
-            if action_description:
-                footer = Image.new("RGBA", (W, 45), (0, 0, 0, 160))
-                frame.paste(footer, (0, H - 45), footer)
-                draw.text(
-                    (20, H - 32),
-                    action_description[:100],
-                    fill=(210, 210, 210),
-                    font=font_small,
-                )
+            # ── Scene header ──────────────────────────────────────────────────
+            hdr = Image.new("RGBA", (W, 68), (0, 0, 0, 190))
+            frame.paste(hdr, (0, 0), hdr)
+            draw.text((20, 18),
+                      f"SCENE {scene_id}  ·  {location[:68]}",
+                      fill=(255, 248, 200), font=font_large)
 
-            # ── Character images ─────────────────────────────────────────────
-            n = len(loaded)
-            if n > 0:
-                spacing = W // (n + 1)
-                for idx, (name, cimg) in enumerate(loaded.items()):
-                    cx = spacing * (idx + 1) - 120
-                    cy = H - 310
+            # ── Character portraits ───────────────────────────────────────────
+            n_chars = len(loaded)
+            if n_chars:
+                spacing = W // (n_chars + 1)
+                for idx, (name, raw_img) in enumerate(loaded.items()):
+                    is_speaking = (name == speaker)
+
+                    # Active speaker: 290 × 290  |  others: 230 × 230
+                    size = (290, 290) if is_speaking else (230, 230)
+                    cimg = raw_img.resize(size, Image.LANCZOS)
+
+                    # Brighten the active speaker portrait
+                    if is_speaking:
+                        cimg = ImageEnhance.Brightness(cimg).enhance(1.25)
+
+                    cx = spacing * (idx + 1) - size[0] // 2
+                    cy = H - size[1] - 130     # sit above subtitle bar
+
+                    # Glow ring for active speaker
+                    if is_speaking:
+                        ring = Image.new("RGBA", (size[0] + 16, size[1] + 16), (0, 0, 0, 0))
+                        rd   = ImageDraw.Draw(ring)
+                        rd.ellipse([0, 0, size[0] + 15, size[1] + 15],
+                                   outline=(255, 230, 80, 200), width=5)
+                        frame.paste(ring, (cx - 8, cy - 8), ring)
+
                     frame.paste(cimg, (cx, cy), cimg)
-                    # Name label
-                    label_bg = Image.new("RGBA", (200, 30), (0, 0, 0, 140))
-                    frame.paste(label_bg, (cx + 20, H - 68), label_bg)
-                    draw.text(
-                        (cx + 30, H - 66),
-                        name,
-                        fill=(255, 240, 180),
-                        font=font_medium,
-                    )
 
-            # ── Frame counter (subtle, for debugging) ───────────────────────
-            draw.text((W - 80, H - 25), f"{i+1}/{total_frames}", fill=(120, 120, 120))
+                    # Name badge
+                    badge_col = (255, 210, 60, 220) if is_speaking else (0, 0, 0, 160)
+                    txt_col   = (0, 0, 0) if is_speaking else (255, 240, 180)
+                    badge = Image.new("RGBA", (size[0], 32), badge_col)
+                    frame.paste(badge, (cx, cy + size[1] + 4), badge)
+                    draw.text((cx + 8, cy + size[1] + 8), name,
+                              fill=txt_col, font=font_medium)
 
-            # ── Save ─────────────────────────────────────────────────────────
+            # ── Subtitle bar ──────────────────────────────────────────────────
+            if active_line:
+                sub_h  = 110
+                sub_bg = Image.new("RGBA", (W, sub_h), (0, 0, 0, 210))
+                frame.paste(sub_bg, (0, H - sub_h), sub_bg)
+
+                # Speaker label
+                draw.text((24, H - sub_h + 10),
+                          f"▶  {speaker}",
+                          fill=(255, 220, 60), font=font_medium)
+
+                # Dialogue text (wrapped)
+                wrapped = _wrap_text(active_line.get("line", ""), max_chars=85)
+                for li, ln in enumerate(wrapped[:3]):            # max 3 lines
+                    draw.text((24, H - sub_h + 38 + li * 24),
+                              ln, fill=(255, 255, 255), font=font_medium)
+
+            # ── Frame counter ─────────────────────────────────────────────────
+            draw.text((W - 90, 8), f"{i+1}/{total_frames}",
+                      fill=(150, 150, 150), font=font_small)
+
+            # ── Save ──────────────────────────────────────────────────────────
             out_path = os.path.join(output_dir, f"frame_{i:04d}.jpg")
-            frame.convert("RGB").save(out_path, quality=90)
+            frame.convert("RGB").save(out_path, quality=92)
             frame_paths.append(out_path)
 
         return {
@@ -487,9 +553,7 @@ def _lip_sync_aligner(input_dict: Dict[str, Any]) -> Dict[str, Any]:
     mp4_path = os.path.join(output_dir, f"scene_{scene_id:02d}.mp4")
 
     try:
-        from moviepy.editor import (
-            ImageSequenceClip, AudioFileClip, concatenate_audioclips
-        )
+        from moviepy import ImageSequenceClip, AudioFileClip, concatenate_audioclips
 
         # Collect valid audio clips
         valid_tracks = [
@@ -500,8 +564,8 @@ def _lip_sync_aligner(input_dict: Dict[str, Any]) -> Dict[str, Any]:
             return {"status": "error", "error": "No valid WAV files in audio_tracks."}
 
         audio_clips = [AudioFileClip(t["wav_path"]) for t in valid_tracks]
-        combined_audio    = concatenate_audioclips(audio_clips)
-        total_duration    = combined_audio.duration
+        combined_audio = concatenate_audioclips(audio_clips)
+        total_duration = combined_audio.duration
 
         # Collect frame files
         frame_files = sorted(
@@ -512,15 +576,13 @@ def _lip_sync_aligner(input_dict: Dict[str, Any]) -> Dict[str, Any]:
         if not frame_files:
             return {"status": "error", "error": f"No frames found in {frame_dir}"}
 
-        # Loop frames to cover full audio duration
-        needed = max(int(total_duration * fps) + 1, len(frame_files))
+        # Loop frames to cover full audio duration (moviepy 2.x: with_* API)
+        needed   = max(int(total_duration * fps) + 1, len(frame_files))
         extended = (frame_files * (needed // len(frame_files) + 1))[:needed]
 
-        video_clip = (
-            ImageSequenceClip(extended, fps=fps)
-            .set_duration(total_duration)
-            .set_audio(combined_audio)
-        )
+        video_clip = ImageSequenceClip(extended, fps=fps)
+        video_clip = video_clip.with_duration(total_duration)
+        video_clip = video_clip.with_audio(combined_audio)
 
         video_clip.write_videofile(
             mp4_path, fps=fps,

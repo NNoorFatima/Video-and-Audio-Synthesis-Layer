@@ -72,14 +72,15 @@ def video_gen_node(state: Dict[str, Any]) -> Dict[str, Any]:
     duration = max(n_lines * 3.5, 3.0)
 
     result = registry.invoke("query_stock_footage", {
-        "scene_id":          scene_id,
-        "location":          scene_task.get("location", ""),
-        "action_description":scene_task.get("action_description", ""),
-        "characters":        characters,
-        "character_images":  character_images,
-        "duration_seconds":  duration,
-        "fps":               12,
-        "output_dir":        f"outputs/frames/scene_{scene_id:02d}",
+        "scene_id":           scene_id,
+        "location":           scene_task.get("location", ""),
+        "action_description": scene_task.get("action_description", ""),
+        "characters":         characters,
+        "character_images":   character_images,
+        "dialogue_lines":     scene_task.get("dialogue_lines", []),   # subtitle rendering
+        "duration_seconds":   duration,
+        "fps":                12,
+        "output_dir":         f"outputs/frames/scene_{scene_id:02d}",
     })
 
     if result.get("status") != "success":

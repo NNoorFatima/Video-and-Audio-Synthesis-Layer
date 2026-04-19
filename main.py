@@ -2,26 +2,23 @@
 main.py — Phase 2 CLI entry point
 
 Usage:
-    python main.py
+    # Full pipeline (all scenes):
     python main.py --phase1-dir "C:/Users/Noor/Desktop/Agentic-03/outputs"
 
+    # Quick test — 1 scene only:
+    python main.py --phase1-dir "C:/Users/Noor/Desktop/Agentic-03/outputs" --scenes 1
+
 All tools are 100 % free / open-source:
-  • pyttsx3  — offline TTS  (Windows SAPI5, no API key)
-  • gTTS     — online TTS fallback  (Google Translate endpoint, no API key)
-  • Pillow   — frame generation
-  • moviepy  — video assembly + audio conversion
-  • LangGraph — orchestration
+  pyttsx3 (offline TTS) · gTTS (online TTS fallback) · Pillow · moviepy · LangGraph
 """
 
 import os
 import sys
-import argparse
 import json
-from pathlib import Path
+import argparse
 
-# ── Default Phase 1 outputs path ─────────────────────────────────────────────
-DEFAULT_PHASE1_DIR = str(
-    Path.home() / "Desktop" / "Agentic-03" / "outputs"
+DEFAULT_PHASE1_DIR = os.path.join(
+    os.path.expanduser("~"), "Desktop", "Agentic-03", "outputs"
 )
 
 
@@ -41,8 +38,11 @@ def _print_summary(state: dict) -> None:
     if mp4s:
         print("\n  Output files:")
         for path in mp4s:
-            size_kb = os.path.getsize(path) // 1024 if os.path.exists(path) else 0
-            print(f"    {path}  ({size_kb} KB)")
+            abs_path = os.path.abspath(path)
+            size_kb  = os.path.getsize(abs_path) // 1024 if os.path.exists(abs_path) else 0
+            print(f"    {abs_path}  ({size_kb} KB)")
+        print("\n  Open a file with:")
+        print(f"    start \"\" \"{os.path.abspath(mp4s[0])}\"")
 
     errors = [e for e in task_log if e.get("status") == "error"]
     if errors:
@@ -67,7 +67,7 @@ def main() -> None:
         "--scenes",
         type=int,
         default=None,
-        help="Process only the first N scenes (useful for quick testing)",
+        help="Process only the first N scenes (e.g. --scenes 1 for a quick test)",
     )
     args = parser.parse_args()
 
@@ -78,41 +78,34 @@ def main() -> None:
         fpath = os.path.join(phase1_dir, fname)
         if not os.path.exists(fpath):
             print(f"ERROR: Required file not found: {fpath}")
-            print(f"Make sure --phase1-dir points to the Phase 1 outputs folder.")
+            print("Make sure --phase1-dir points to your Phase 1 outputs folder.")
             sys.exit(1)
 
     print(f"Phase 1 outputs  : {phase1_dir}")
-    print(f"Output directory : outputs/raw_scenes/")
+    print(f"Output directory : {os.path.abspath('outputs/raw_scenes')}")
 
-    # Optionally truncate manifest for quick test runs
+    # ── Optionally truncate manifest (pass directly — avoids tmp-file + image-path issues) ─
+    scene_manifest = None
+    character_db   = None
+
     if args.scenes:
-        manifest_path = os.path.join(phase1_dir, "scene_manifest.json")
-        with open(manifest_path) as f:
-            manifest = json.load(f)
-        original_count = len(manifest["scenes"])
-        manifest["scenes"] = manifest["scenes"][: args.scenes]
-        print(f"(Running {args.scenes} of {original_count} scenes)")
+        with open(os.path.join(phase1_dir, "scene_manifest.json")) as f:
+            full_manifest = json.load(f)
+        with open(os.path.join(phase1_dir, "character_db.json")) as f:
+            character_db = json.load(f)
 
-        # Write truncated manifest to a temp location
-        tmp_dir = "outputs/tmp"
-        os.makedirs(tmp_dir, exist_ok=True)
-        tmp_manifest = os.path.join(tmp_dir, "scene_manifest.json")
-        with open(tmp_manifest, "w") as f:
-            json.dump(manifest, f, indent=2)
-
-        # Also copy character_db
-        import shutil
-        shutil.copy(
-            os.path.join(phase1_dir, "character_db.json"),
-            os.path.join(tmp_dir, "character_db.json"),
-        )
-        # Copy images folder reference — images stay in phase1_dir
-        phase1_dir = tmp_dir
-        # But images are still in original dir; video_gen resolves them
+        scene_manifest = {
+            "scenes": full_manifest["scenes"][: args.scenes]
+        }
+        print(f"(Running {args.scenes} of {len(full_manifest['scenes'])} scenes)")
 
     # ── Run pipeline ──────────────────────────────────────────────────────────
     from workflow import run_pipeline
-    final_state = run_pipeline(phase1_dir)
+    final_state = run_pipeline(
+        phase1_dir,
+        scene_manifest=scene_manifest,
+        character_db=character_db,
+    )
 
     _print_summary(final_state)
 
