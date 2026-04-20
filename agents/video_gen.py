@@ -107,8 +107,7 @@ def video_gen_node(state: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     return {
-        "frame_sequences":   [frame_sequence],
-        "current_scene_task": scene_task,        # carried forward to face_swap
+        "frame_sequences": [frame_sequence],
         "task_log": [{
             "step":     "video_gen",
             "scene_id": scene_id,

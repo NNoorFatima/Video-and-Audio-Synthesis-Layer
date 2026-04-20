@@ -101,11 +101,21 @@ def main() -> None:
 
     # ── Run pipeline ──────────────────────────────────────────────────────────
     from workflow import run_pipeline
+    from tool_registry import registry
+
     final_state = run_pipeline(
         phase1_dir,
         scene_manifest=scene_manifest,
         character_db=character_db,
     )
+
+    # ── Save task graph logs as a pipeline deliverable ────────────────────────
+    registry.invoke("commit_memory", {
+        "key":        "task_log",
+        "data":       final_state.get("task_log", []),
+        "output_dir": "outputs/memory",
+    })
+    print("Task log saved → outputs/memory/task_log.json")
 
     _print_summary(final_state)
 

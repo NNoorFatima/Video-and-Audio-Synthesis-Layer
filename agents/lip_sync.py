@@ -90,5 +90,4 @@ def lip_sync_node(state: Dict[str, Any]) -> Dict[str, Any]:
             "duration_seconds": duration,
             "status":           "done",
         }],
-        "status": "scene_complete",
     }

@@ -143,19 +143,57 @@ def _query_memory(input_dict: Dict[str, Any]) -> Dict[str, Any]:
 
 # ── Tool 4: voice_cloning_synthesizer ────────────────────────────────────────
 
+def _emotion_to_speech_params(personality_traits: list, emotion_cue: str) -> dict:
+    """
+    Map personality traits and visual_cue emotion keywords to pyttsx3 rate/volume.
+    Returns {"rate": int, "volume": float}.
+    """
+    rate, volume = 150, 0.9
+
+    cue = emotion_cue.lower()
+    if any(k in cue for k in ("frustrat", "anger", "angry", "shout")):
+        rate, volume = 185, 1.0
+    elif any(k in cue for k in ("faraway", "distant", "dreamy", "whisper", "faraway look")):
+        rate, volume = 115, 0.65
+    elif any(k in cue for k in ("concern", "worried", "sad", "sorrow")):
+        rate, volume = 135, 0.75
+    elif any(k in cue for k in ("excit", "eager", "happy", "joy")):
+        rate, volume = 195, 1.0
+    elif any(k in cue for k in ("mysterious", "secret", "quiet")):
+        rate, volume = 120, 0.7
+
+    for trait in [t.lower() for t in personality_traits]:
+        if trait in ("determined",):
+            rate = max(rate, 160)
+        elif trait in ("skeptical", "knowledgeable"):
+            rate = min(rate, 140)
+        elif trait in ("imaginative", "sensitive"):
+            rate = min(rate, 130); volume = min(volume, 0.8)
+        elif trait in ("adventurous", "confident"):
+            rate = max(rate, 165)
+
+    return {"rate": rate, "volume": round(volume, 2)}
+
+
 def _voice_cloning_synthesizer(input_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
     Generate a WAV speech file for one dialogue line.
-    Tries gTTS (online, natural) then pyttsx3 (offline fallback).
+    Uses personality_traits + emotion_cue to set emotion-aware pyttsx3 rate/volume.
+    Tries pyttsx3 (offline) first, then gTTS (online fallback).
 
-    Input:  { dialogue, character_name, scene_id, line_idx, output_dir }
+    Input:  { dialogue, character_name, scene_id, line_idx, output_dir,
+              personality_traits, emotion_cue }
     Output: { status, wav_path, duration_seconds, engine }
     """
-    dialogue       = input_dict.get("dialogue", "Hello.")
-    character_name = input_dict.get("character_name", "character")
-    scene_id       = int(input_dict.get("scene_id", 1))
-    line_idx       = int(input_dict.get("line_idx", 0))
-    output_dir     = input_dict.get("output_dir", "outputs/audio")
+    dialogue           = input_dict.get("dialogue", "Hello.")
+    character_name     = input_dict.get("character_name", "character")
+    scene_id           = int(input_dict.get("scene_id", 1))
+    line_idx           = int(input_dict.get("line_idx", 0))
+    output_dir         = input_dict.get("output_dir", "outputs/audio")
+    personality_traits = input_dict.get("personality_traits", [])
+    emotion_cue        = input_dict.get("emotion_cue", "")
+
+    speech_params = _emotion_to_speech_params(personality_traits, emotion_cue)
 
     os.makedirs(output_dir, exist_ok=True)
     safe = "".join(c if c.isalnum() else "_" for c in character_name.lower())
@@ -168,7 +206,8 @@ def _voice_cloning_synthesizer(input_dict: Dict[str, Any]) -> Dict[str, Any]:
         from moviepy import AudioFileClip
 
         engine = pyttsx3.init()
-        engine.setProperty("rate", 150)
+        engine.setProperty("rate",   speech_params["rate"])
+        engine.setProperty("volume", speech_params["volume"])
         engine.save_to_file(dialogue, wav_path)
         engine.runAndWait()
 
@@ -177,13 +216,15 @@ def _voice_cloning_synthesizer(input_dict: Dict[str, Any]) -> Dict[str, Any]:
         clip.close()
 
         return {
-            "status": "success",
-            "wav_path": wav_path,
+            "status":           "success",
+            "wav_path":         wav_path,
             "duration_seconds": duration,
-            "engine": "pyttsx3",
-            "character": character_name,
-            "scene_id": scene_id,
-            "line_idx": line_idx,
+            "engine":           "pyttsx3",
+            "character":        character_name,
+            "scene_id":         scene_id,
+            "line_idx":         line_idx,
+            "rate":             speech_params["rate"],
+            "volume":           speech_params["volume"],
         }
 
     except Exception as e_pyttsx3:
@@ -204,13 +245,15 @@ def _voice_cloning_synthesizer(input_dict: Dict[str, Any]) -> Dict[str, Any]:
         os.remove(mp3_path)
 
         return {
-            "status": "success",
-            "wav_path": wav_path,
+            "status":           "success",
+            "wav_path":         wav_path,
             "duration_seconds": duration,
-            "engine": "gtts",
-            "character": character_name,
-            "scene_id": scene_id,
-            "line_idx": line_idx,
+            "engine":           "gtts",
+            "character":        character_name,
+            "scene_id":         scene_id,
+            "line_idx":         line_idx,
+            "rate":             speech_params["rate"],
+            "volume":           speech_params["volume"],
         }
 
     except Exception as e_gtts:

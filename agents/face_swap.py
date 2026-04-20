@@ -80,8 +80,6 @@ def face_swap_node(state: Dict[str, Any]) -> Dict[str, Any]:
 
     return {
         "face_swapped_sequences": [face_swapped_seq],
-        "current_scene_task":     scene_task,        # carried to lip_sync
-        "current_frame_sequence": face_swapped_seq,  # updated for lip_sync
         "task_log": [{
             "step":          "face_swap",
             "scene_id":      scene_id,

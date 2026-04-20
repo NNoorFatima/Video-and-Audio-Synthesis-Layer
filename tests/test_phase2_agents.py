@@ -97,18 +97,25 @@ class TestSceneParserNode:
 
     def test_returns_error_when_manifest_missing(self, tmp_path):
         from agents.scene_parser import scene_parser_node
-        state = {**BASE_STATE, "phase1_outputs_dir": str(tmp_path)}
-        result = scene_parser_node(state)
+        # scene_manifest=None forces disk read; query_memory not_found forces rebuild
+        state = {**BASE_STATE, "phase1_outputs_dir": str(tmp_path),
+                 "scene_manifest": None, "character_db": None}
+        with patch("agents.scene_parser.registry") as mock_reg:
+            mock_reg.invoke.side_effect = lambda tool, inp: {"status": "not_found"}
+            result = scene_parser_node(state)
         assert result["status"] == "error"
         assert "scene_manifest" in result["error"].lower() or "not found" in result["error"].lower()
 
     def test_returns_error_when_chardb_missing(self, tmp_path):
         from agents.scene_parser import scene_parser_node
-        # Create manifest but not chardb
+        # Create manifest but not chardb; scene_manifest=None forces disk read
         manifest = {"scenes": [SCENE_TASK_1]}
         (tmp_path / "scene_manifest.json").write_text(json.dumps(manifest))
-        state = {**BASE_STATE, "phase1_outputs_dir": str(tmp_path)}
-        result = scene_parser_node(state)
+        state = {**BASE_STATE, "phase1_outputs_dir": str(tmp_path),
+                 "scene_manifest": None, "character_db": None}
+        with patch("agents.scene_parser.registry") as mock_reg:
+            mock_reg.invoke.side_effect = lambda tool, inp: {"status": "not_found"}
+            result = scene_parser_node(state)
         assert result["status"] == "error"
 
     def test_loads_manifest_and_builds_task_graph(self, tmp_path):
@@ -124,8 +131,9 @@ class TestSceneParserNode:
         # Mock registry so no ChromaDB / disk writes happen in unrelated dirs
         with patch("agents.scene_parser.registry") as mock_reg:
             mock_reg.invoke.side_effect = lambda tool, inp: (
-                {"status": "success",
-                 "task_graph": {"total_scenes": 2, "scenes": [SCENE_TASK_1, SCENE_TASK_2]}}
+                {"status": "not_found"} if tool == "query_memory"
+                else {"status": "success",
+                      "task_graph": {"total_scenes": 2, "scenes": [SCENE_TASK_1, SCENE_TASK_2]}}
                 if tool == "get_task_graph"
                 else {"status": "success"}
             )
@@ -145,8 +153,9 @@ class TestSceneParserNode:
 
         with patch("agents.scene_parser.registry") as mock_reg:
             mock_reg.invoke.side_effect = lambda tool, inp: (
-                {"status": "success",
-                 "task_graph": {"total_scenes": 1, "scenes": [SCENE_TASK_1]}}
+                {"status": "not_found"} if tool == "query_memory"
+                else {"status": "success",
+                      "task_graph": {"total_scenes": 1, "scenes": [SCENE_TASK_1]}}
                 if tool == "get_task_graph"
                 else {"status": "success"}
             )
@@ -166,6 +175,8 @@ class TestVoiceSynthNode:
         return {**BASE_STATE, "current_scene_task": scene_task}
 
     def _mock_tts_success(self, tool, inp):
+        if tool == "query_memory":
+            return {"status": "not_found"}
         if tool == "voice_cloning_synthesizer":
             return {
                 "status": "success",
@@ -210,8 +221,8 @@ class TestVoiceSynthNode:
         state = self._make_state(SCENE_TASK_1)
         with patch("agents.voice_synth.registry") as mock_reg:
             mock_reg.invoke.side_effect = lambda tool, inp: (
-                {"status": "error", "error": "TTS offline"}
-                if tool == "voice_cloning_synthesizer"
+                {"status": "not_found"} if tool == "query_memory"
+                else {"status": "error", "error": "TTS offline"} if tool == "voice_cloning_synthesizer"
                 else {"status": "success"}
             )
             result = voice_synth_node(state)
@@ -225,6 +236,8 @@ class TestVoiceSynthNode:
         state = self._make_state(SCENE_TASK_1)
         commit_calls = []
         def mock_invoke(tool, inp):
+            if tool == "query_memory":
+                return {"status": "not_found"}
             if tool == "commit_memory":
                 commit_calls.append(inp)
                 return {"status": "success"}
@@ -276,14 +289,16 @@ class TestVideoGenNode:
         for key in ("scene_id", "frame_dir", "frame_paths", "frame_count", "fps"):
             assert key in seq, f"Missing key: {key}"
 
-    def test_passes_scene_task_forward(self):
+    def test_frame_sequence_contains_scene_id(self):
         from agents.video_gen import video_gen_node
         state = {**BASE_STATE, "current_scene_task": SCENE_TASK_1}
         with patch("agents.video_gen.registry") as mock_reg:
             mock_reg.invoke.side_effect = self._mock_footage
             result = video_gen_node(state)
 
-        assert result.get("current_scene_task") == SCENE_TASK_1
+        # current_scene_task is no longer written to global state (parallel-safe)
+        assert result.get("current_scene_task") is None
+        assert result["frame_sequences"][0]["scene_id"] == 1
 
     def test_handles_footage_failure_gracefully(self):
         from agents.video_gen import video_gen_node
@@ -357,7 +372,7 @@ class TestFaceSwapNode:
         seq = result["face_swapped_sequences"][0]
         assert seq["swaps_applied"] == 0
 
-    def test_passes_updated_frame_sequence_forward(self):
+    def test_face_swapped_sequences_contains_scene_id(self):
         from agents.face_swap import face_swap_node
         state = {**BASE_STATE,
                  "current_scene_task": SCENE_TASK_1,
@@ -366,8 +381,9 @@ class TestFaceSwapNode:
             mock_reg.invoke.side_effect = self._mock_swap
             result = face_swap_node(state)
 
-        assert "current_frame_sequence" in result
-        assert result["current_frame_sequence"]["scene_id"] == 1
+        # current_frame_sequence is no longer written to global state (parallel-safe)
+        assert result.get("current_frame_sequence") is None
+        assert result["face_swapped_sequences"][0]["scene_id"] == 1
 
     def test_calls_identity_validator_before_face_swapper(self):
         from agents.face_swap import face_swap_node
@@ -539,49 +555,43 @@ class TestWorkflowRouting:
             assert "current_scene_task" in send.arg
             assert send.arg["current_scene_task"] is not None
 
-    def test_route_video_to_faceswap_finds_correct_scene(self):
+    def test_route_video_to_faceswap_fans_out_per_scene(self):
         from workflow import route_video_to_faceswap
         from langgraph.types import Send
 
         frame_seq = {"scene_id": 1, "frame_dir": "outputs/frames/scene_01", "fps": 12}
-        state = {
-            **BASE_STATE,
-            "current_scene_task": SCENE_TASK_1,
-            "frame_sequences":    [frame_seq],
-        }
+        # routing reads from frame_sequences + task_graph (no current_scene_task needed)
+        state = {**BASE_STATE, "frame_sequences": [frame_seq]}
         sends = route_video_to_faceswap(state)
 
         assert len(sends) == 1
         assert sends[0].node == "face_swap_node"
         assert sends[0].arg["current_frame_sequence"]["scene_id"] == 1
+        assert sends[0].arg["current_scene_task"]["scene_id"] == 1
 
     def test_route_video_to_faceswap_returns_empty_when_no_frames(self):
         from workflow import route_video_to_faceswap
-        state = {**BASE_STATE, "current_scene_task": SCENE_TASK_1, "frame_sequences": []}
+        state = {**BASE_STATE, "frame_sequences": []}
         sends = route_video_to_faceswap(state)
         assert sends == []
 
-    def test_route_faceswap_to_lipsync_produces_send(self):
+    def test_route_faceswap_to_lipsync_fans_out_per_scene(self):
         from workflow import route_faceswap_to_lipsync
         from langgraph.types import Send
 
         face_seq = {"scene_id": 1, "frame_dir": "outputs/frames/scene_01_swapped", "fps": 12}
-        state = {
-            **BASE_STATE,
-            "current_scene_task":     SCENE_TASK_1,
-            "current_frame_sequence": face_seq,
-        }
+        state = {**BASE_STATE, "face_swapped_sequences": [face_seq]}
         sends = route_faceswap_to_lipsync(state)
 
         assert len(sends) == 1
         assert sends[0].node == "lip_sync_node"
+        assert sends[0].arg["current_scene_task"]["scene_id"] == 1
 
     def test_route_faceswap_to_lipsync_skips_empty_frame_dir(self):
         from workflow import route_faceswap_to_lipsync
         state = {
             **BASE_STATE,
-            "current_scene_task":     SCENE_TASK_1,
-            "current_frame_sequence": {"scene_id": 1, "frame_dir": "", "fps": 12},
+            "face_swapped_sequences": [{"scene_id": 1, "frame_dir": "", "fps": 12}],
         }
         sends = route_faceswap_to_lipsync(state)
         assert sends == []

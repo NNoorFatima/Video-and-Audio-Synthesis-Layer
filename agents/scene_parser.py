@@ -48,29 +48,44 @@ def scene_parser_node(state: Dict[str, Any]) -> Dict[str, Any]:
         with open(chardb_path, "r", encoding="utf-8") as f:
             character_db = json.load(f)
 
-    print(f"  Loaded {len(scene_manifest['scenes'])} scenes, "
-          f"{len(character_db['characters'])} characters.")
+    n_scenes = len(scene_manifest['scenes'])
+    print(f"  Loaded {n_scenes} scenes, {len(character_db['characters'])} characters.")
 
-    # ── Build task graph via MCP ──────────────────────────────────────────────
-    result = registry.invoke("get_task_graph", {"scene_manifest": scene_manifest})
+    # ── Resumability: cache only applies to full runs (not --scenes subset mode) ──
+    # When scene_manifest was pre-loaded (--scenes flag), always rebuild so the
+    # task_graph matches the truncated manifest, not a stale full-pipeline cache.
+    manifest_was_preloaded = state.get("scene_manifest") is not None
+    task_graph = None
 
-    if result.get("status") != "success":
-        return {
-            "status": "error",
-            "error":  result.get("error", "get_task_graph failed"),
-            "task_log": [{"step": "scene_parser", "status": "error"}],
-        }
+    if not manifest_was_preloaded:
+        cached = registry.invoke("query_memory", {"key": "task_graph", "output_dir": "outputs/memory"})
+        if cached.get("status") == "success":
+            cached_graph = cached["data"]
+            if cached_graph.get("total_scenes") == n_scenes:
+                task_graph = cached_graph
+                print(f"  [Resumed] Task graph loaded from cache: {task_graph['total_scenes']} scenes.")
 
-    task_graph = result["task_graph"]
-    print(f"  Task graph built: {task_graph['total_scenes']} scenes → "
-          f"{task_graph['total_scenes'] * 2} parallel tasks.")
+    if task_graph is None:
+        # ── Build task graph via MCP ──────────────────────────────────────────
+        result = registry.invoke("get_task_graph", {"scene_manifest": scene_manifest})
 
-    # ── Commit for fault-tolerant resumability ────────────────────────────────
-    registry.invoke("commit_memory", {
-        "key":        "task_graph",
-        "data":       task_graph,
-        "output_dir": "outputs/memory",
-    })
+        if result.get("status") != "success":
+            return {
+                "status": "error",
+                "error":  result.get("error", "get_task_graph failed"),
+                "task_log": [{"step": "scene_parser", "status": "error"}],
+            }
+
+        task_graph = result["task_graph"]
+        print(f"  Task graph built: {task_graph['total_scenes']} scenes → "
+              f"{task_graph['total_scenes'] * 2} parallel tasks.")
+
+        if not manifest_was_preloaded:
+            registry.invoke("commit_memory", {
+                "key":        "task_graph",
+                "data":       task_graph,
+                "output_dir": "outputs/memory",
+            })
 
     return {
         "scene_manifest":  scene_manifest,

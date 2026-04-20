@@ -62,42 +62,52 @@ def dispatch_scenes(state: StudioState) -> List[Send]:
 
 def route_video_to_faceswap(state: StudioState) -> List[Send]:
     """
-    After video_gen_node finishes for one scene, pass its frame_sequence to
-    face_swap_node for the same scene.
+    Called once after ALL parallel video_gen_node invocations finish.
+    Fans out to face_swap_node for every frame_sequence in the accumulated state.
+    Each Send injects current_scene_task + current_frame_sequence for that scene.
     """
-    scene_task = state.get("current_scene_task") or {}
-    scene_id   = int(scene_task.get("scene_id", 0))
+    task_graph  = state.get("task_graph") or {}
+    scene_tasks = {s["scene_id"]: s for s in task_graph.get("scenes", [])}
+    sends: List[Send] = []
 
-    # Find the frame sequence for this specific scene
-    frame_seq = next(
-        (fs for fs in (state.get("frame_sequences") or [])
-         if int(fs.get("scene_id", -1)) == scene_id),
-        None,
-    )
+    for frame_seq in (state.get("frame_sequences") or []):
+        scene_id  = int(frame_seq.get("scene_id", -1))
+        scene_task = scene_tasks.get(scene_id)
+        if scene_task:
+            sends.append(Send("face_swap_node", {
+                **state,
+                "current_scene_task":     scene_task,
+                "current_frame_sequence": frame_seq,
+            }))
+        else:
+            print(f"  [Workflow] No scene task for scene {scene_id} — skipping face_swap.")
 
-    if frame_seq:
-        return [Send("face_swap_node", {**state, "current_frame_sequence": frame_seq})]
-
-    print(f"  [Workflow] No frame sequence for scene {scene_id} — skipping face_swap.")
-    return []
+    return sends
 
 
 def route_faceswap_to_lipsync(state: StudioState) -> List[Send]:
     """
-    After face_swap_node finishes for one scene, pass the updated frame
-    sequence to lip_sync_node for the same scene.
-    By this superstep, ALL voice_synth_nodes have already completed,
-    so state.audio_tracks contains audio for every scene.
+    Called once after ALL parallel face_swap_node invocations finish.
+    Fans out to lip_sync_node for every face_swapped_sequence in the accumulated state.
+    By this superstep ALL voice_synth_nodes have completed, so audio_tracks is full.
     """
-    scene_task = state.get("current_scene_task") or {}
-    scene_id   = int(scene_task.get("scene_id", 0))
-    face_seq   = state.get("current_frame_sequence") or {}
+    task_graph  = state.get("task_graph") or {}
+    scene_tasks = {s["scene_id"]: s for s in task_graph.get("scenes", [])}
+    sends: List[Send] = []
 
-    if face_seq and face_seq.get("frame_dir"):
-        return [Send("lip_sync_node", {**state, "current_frame_sequence": face_seq})]
+    for face_seq in (state.get("face_swapped_sequences") or []):
+        scene_id   = int(face_seq.get("scene_id", -1))
+        scene_task = scene_tasks.get(scene_id)
+        if scene_task and face_seq.get("frame_dir"):
+            sends.append(Send("lip_sync_node", {
+                **state,
+                "current_scene_task":     scene_task,
+                "current_frame_sequence": face_seq,
+            }))
+        else:
+            print(f"  [Workflow] No face-swapped frames for scene {scene_id} — skipping lip_sync.")
 
-    print(f"  [Workflow] No face-swapped frames for scene {scene_id} — skipping lip_sync.")
-    return []
+    return sends
 
 
 # ── Graph assembly ────────────────────────────────────────────────────────────
